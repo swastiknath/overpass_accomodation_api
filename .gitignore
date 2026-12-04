@@ -49,3 +49,5 @@ india-travel-safety/
 Thumbs.db
 .idea/
 .vscode/
+.vercel
+.env*

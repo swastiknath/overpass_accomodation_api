@@ -1,6 +1,11 @@
 import { GeocodeCandidate, SearchReport, ExplanationResponse } from "@/types";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL !== undefined
+    ? process.env.NEXT_PUBLIC_API_URL
+    : process.env.NODE_ENV === "production"
+    ? ""
+    : "http://localhost:8000";
 
 export async function fetchGeocode(query: string): Promise<GeocodeCandidate[]> {
   const url = `${API_BASE_URL}/v1/geocode?q=${encodeURIComponent(query)}`;
@@ -41,12 +46,15 @@ export async function fetchSearchReport(params: {
   return resp.json();
 }
 
-export async function fetchExplanation(reportId: string): Promise<ExplanationResponse> {
+export async function fetchExplanation(reportId: string, report?: SearchReport): Promise<ExplanationResponse> {
   const url = `${API_BASE_URL}/v1/explanation`;
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: jsonStringifySafe({ report_id: reportId }),
+    body: jsonStringifySafe({
+      report_id: reportId,
+      ...(report ? { report } : {}),
+    }),
   });
   if (!resp.ok) {
     const err = await resp.json().catch(() => null);

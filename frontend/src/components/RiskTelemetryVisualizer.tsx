@@ -77,7 +77,7 @@ export default function RiskTelemetryVisualizer({ report }: RiskTelemetryVisuali
   return (
     <section
       aria-label="Multi-Hazard Spectrum and Exposure Line Plot"
-      className="bg-black/50 backdrop-blur-2xl border border-white/[0.08] shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset,0_12px_36px_0_rgba(0,0,0,0.5)] rounded-2xl p-5 sm:p-6 space-y-5"
+      className="bg-[#0a0a0c]/95 backdrop-blur-2xl border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.75)] rounded-3xl p-6 space-y-5"
     >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
@@ -119,43 +119,6 @@ export default function RiskTelemetryVisualizer({ report }: RiskTelemetryVisuali
             <Activity className="h-3.5 w-3.5 text-cyan-400" />
             <span>Combined Line Plot</span>
           </button>
-
-          {cycloneTelemetry && (
-            <button
-              type="button"
-              onClick={() => setActiveView("cyclone")}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold tracking-tight transition-all flex items-center gap-1.5 ${
-                activeView === "cyclone"
-                  ? "bg-rose-500/25 text-rose-200 shadow-sm border border-rose-500/50"
-                  : hasCycloneThreat
-                  ? "text-rose-400 hover:text-rose-200"
-                  : "text-zinc-400 hover:text-white"
-              }`}
-            >
-              <Wind className="h-3.5 w-3.5 text-rose-400" />
-              <span>Cyclone Watch</span>
-              {hasCycloneThreat && (
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-ping" />
-              )}
-            </button>
-          )}
-
-          {riverTelemetry && (
-            <button
-              type="button"
-              onClick={() => setActiveView("river")}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold tracking-tight transition-all flex items-center gap-1.5 ${
-                activeView === "river"
-                  ? "bg-cyan-500/20 text-cyan-300 shadow-sm border border-cyan-500/40"
-                  : "text-zinc-400 hover:text-white"
-              }`}
-            >
-              <Waves className="h-3.5 w-3.5 text-cyan-400" />
-              <span>
-                {riverTelemetry.has_river_in_city ? "City Rivers & Floods" : "City River Status"}
-              </span>
-            </button>
-          )}
 
           <button
             type="button"

@@ -12,7 +12,7 @@ const urbanist = Urbanist({
 });
 
 export const metadata: Metadata = {
-  title: "India Travel Safety & Hotel Intelligence",
+  title: "World Travel Safety & Hotel Intelligence",
   description:
     "Deterministic multi-hazard fusion risk scoring, transparent accommodation ranking, and verified situational intelligence for India travelers.",
 };

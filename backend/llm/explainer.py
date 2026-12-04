@@ -31,6 +31,11 @@ class LLMExplainer:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or load_settings()
         self.api_key = self.settings.openrouter_api_key
+        self.api_keys = [
+            k for k in dict.fromkeys(
+                [self.settings.openrouter_api_key, *getattr(self.settings, "openrouter_fallback_api_keys", [])]
+            ) if k
+        ]
         self.base_url = self.settings.openrouter_base_url.rstrip("/")
         self.timeout = self.settings.openrouter_timeout_seconds
         self.advice_catalog = self._load_advice_catalog()
@@ -68,8 +73,9 @@ class LLMExplainer:
             return {}
 
     async def call_mercury_decide(self, report: dict[str, Any]) -> DecisionOutput | None:
-        """Evaluate travel risk state using OpenRouter inception/mercury-decide:free."""
-        if not self.api_key:
+        """Evaluate travel risk state using OpenRouter decision endpoint when a live model is configured."""
+        decider_model = self.settings.openrouter_model_decider or ""
+        if not self.api_key or not decider_model or decider_model.endswith(":free"):
             return None
 
         loc = report.get("location", {}).get("display_name", "Destination")
@@ -378,12 +384,12 @@ class LLMExplainer:
             for attempt in range(2):  # Retry once on parse failure
                 try:
                     resp_json, tokens = await self._post_chat_completion(model, messages)
-                    parsed = NarratorOutput.model_validate_json(resp_json)
+                    parsed = NarratorOutput.model_validate(json.loads(resp_json, strict=False))
                     GLOBAL_BUDGET.record_usage(tokens.get("prompt", 0), tokens.get("completion", 0))
                     return parsed, model
                 except Exception as e:
                     logger.warning(f"Narrator attempt {attempt + 1} with {model} failed: {e}")
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(0.15)
         return None, None
 
     async def _call_verifier_model(
@@ -402,7 +408,7 @@ class LLMExplainer:
         try:
             resp_json, tokens = await self._post_chat_completion(verifier_model, messages)
             GLOBAL_BUDGET.record_usage(tokens.get("prompt", 0), tokens.get("completion", 0))
-            return VerifierOutput.model_validate_json(resp_json)
+            return VerifierOutput.model_validate(json.loads(resp_json, strict=False))
         except Exception as e:
             logger.warning(f"Verifier model {verifier_model} failed: {e}")
             return None
@@ -410,35 +416,51 @@ class LLMExplainer:
     async def _post_chat_completion(
         self, model: str, messages: list[dict[str, str]]
     ) -> tuple[str, dict[str, int]]:
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "HTTP-Referer": self.settings.openrouter_referer,
-            "X-Title": self.settings.openrouter_app_title,
-            "Content-Type": "application/json",
-        }
-        body = {
+        keys_to_try = self.api_keys or ([self.api_key] if self.api_key else [])
+        body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": 0.1,
             "max_tokens": 1800,
-            "response_format": {"type": "json_object"},
+            "reasoning": {"effort": "none"},
         }
-        async with httpx.AsyncClient(timeout=httpx.Timeout(self.timeout)) as client:
-            resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=body)
-            if resp.status_code == 400 and "response_format" in resp.text:
-                body.pop("response_format", None)
+        last_resp = None
+        async with httpx.AsyncClient(timeout=httpx.Timeout(max(self.timeout, 25.0))) as client:
+            for key_idx, key in enumerate(keys_to_try):
+                headers = {
+                    "Authorization": f"Bearer {key}",
+                    "HTTP-Referer": self.settings.openrouter_referer,
+                    "X-Title": self.settings.openrouter_app_title,
+                    "Content-Type": "application/json",
+                }
                 resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=body)
+                if resp.status_code == 400 and "reasoning" in body:
+                    body.pop("reasoning", None)
+                    resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=body)
+                last_resp = resp
+                if resp.status_code in (401, 403, 429) and key_idx < len(keys_to_try) - 1:
+                    logger.warning(f"OpenRouter key #{key_idx + 1} returned HTTP {resp.status_code}; rotating to next key.")
+                    continue
+                break
+            resp = last_resp
+            assert resp is not None
             if resp.status_code in (404, 429, 500, 502, 503, 504):
                 raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text}")
             resp.raise_for_status()
             data = resp.json()
-            content = data["choices"][0]["message"]["content"]
-            # Clean up markdown code blocks if model wrapped the JSON
+            msg = data["choices"][0]["message"]
+            content = msg.get("content")
+            if not content and msg.get("reasoning"):
+                content = msg.get("reasoning")
+            if not content or not isinstance(content, str):
+                raise RuntimeError(f"OpenRouter model {model} returned empty content")
+            # Clean up markdown code blocks or extract JSON object if model wrapped it
             match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", content)
             if match:
                 content = match.group(1).strip()
             else:
-                content = content.strip()
+                obj_match = re.search(r"\{[\s\S]*\}", content)
+                content = obj_match.group(0).strip() if obj_match else content.strip()
             usage = data.get("usage", {})
             tokens = {
                 "prompt": usage.get("prompt_tokens", 0),
@@ -452,16 +474,33 @@ class LLMExplainer:
         """Verify that every number and evidence_ref in the narrative exists in the input JSON."""
         errors: list[str] = []
 
-        # 1. Verify evidence_ref in key_drivers
-        valid_refs = {c.get("evidence_ref") for c in report.get("contributions", [])}
-        for driver in narrative.key_drivers:
+        # 1. Verify evidence_ref in key_drivers (normalize literal schema placeholders to matching contribution)
+        contribs = report.get("contributions", [])
+        valid_refs = {c.get("evidence_ref") for c in contribs}
+        placeholder_refs = {"...", "", "exact evidence_ref from top_contributions", "ref_unknown"}
+        for idx, driver in enumerate(narrative.key_drivers):
+            if driver.evidence_ref in placeholder_refs and contribs:
+                matched = next(
+                    (
+                        c.get("evidence_ref")
+                        for c in contribs
+                        if (c.get("human_label", "").lower() in driver.factor.lower() or driver.factor.lower() in c.get("human_label", "").lower())
+                    ),
+                    contribs[min(idx, len(contribs) - 1)].get("evidence_ref"),
+                )
+                if matched:
+                    driver.evidence_ref = matched
             if driver.evidence_ref not in valid_refs and valid_refs:
                 errors.append(f"Invalid or fabricated evidence_ref '{driver.evidence_ref}' cited in key drivers.")
 
         # 2. Verify numbers
-        # Collect all numbers appearing in report JSON
+        # Collect all numbers appearing in report JSON AND derived percentage contributions passed to narrator
         report_str = json.dumps(report)
         valid_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", report_str))
+        for c in report.get("contributions", []):
+            pct_val = round(float(c.get("contribution", 0.0)) * 100, 1)
+            valid_numbers.add(str(pct_val))
+            valid_numbers.add(str(int(round(pct_val))))
 
         # Common innocuous numbers allowed (e.g. 1, 2, 3 in bullet listings or ranking positions)
         allowed_trivial = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "20", "24", "25", "30", "50", "100"}

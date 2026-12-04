@@ -20,7 +20,10 @@ import TravelAdvisoriesBanner from "@/components/TravelAdvisoriesBanner";
 import HistoricalDataViewer from "@/components/HistoricalDataViewer";
 import CrimeStatisticsVisualizer from "@/components/CrimeStatisticsVisualizer";
 import RiskTelemetryVisualizer from "@/components/RiskTelemetryVisualizer";
+import CycloneWatchPanel from "@/components/CycloneWatchPanel";
+import RiverFloodWatchPanel from "@/components/RiverFloodWatchPanel";
 import SearchLoadingAnimation from "@/components/SearchLoadingAnimation";
+import HomePage from "@/components/HomePage";
 import Footer from "@/components/Footer";
 import dynamic from "next/dynamic";
 
@@ -40,7 +43,7 @@ function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const urlQuery = searchParams.get("q") || "Manali";
+  const urlQuery = searchParams.get("q") || "";
   const urlAlpha = parseFloat(searchParams.get("alpha") || "0.7");
 
   const [currentQuery, setCurrentQuery] = useState(urlQuery);
@@ -48,7 +51,7 @@ function DashboardContent() {
   const [selectedHotelId, setSelectedHotelId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (urlQuery && urlQuery !== currentQuery) {
+    if (urlQuery !== currentQuery) {
       setCurrentQuery(urlQuery);
     }
   }, [urlQuery]);
@@ -61,6 +64,10 @@ function DashboardContent() {
 
   // Sync state to URL without full page reload
   const updateUrlState = (newQuery: string, newAlpha: number) => {
+    if (!newQuery.trim()) {
+      router.push("/");
+      return;
+    }
     const params = new URLSearchParams();
     params.set("q", newQuery);
     params.set("alpha", newAlpha.toString());
@@ -73,12 +80,20 @@ function DashboardContent() {
     updateUrlState(newQuery, alpha);
   };
 
+  const handleGoHome = () => {
+    setCurrentQuery("");
+    setSelectedHotelId(null);
+    router.push("/");
+  };
+
   const handleAlphaChange = (newAlpha: number) => {
     setAlpha(newAlpha);
     updateUrlState(currentQuery, newAlpha);
   };
 
-  // 1. Fetch Deterministic Report immediately
+  const hasQuery = currentQuery.trim().length > 0;
+
+  // 1. Fetch Deterministic Report when a query is active
   const {
     data: report,
     isLoading: reportLoading,
@@ -93,6 +108,7 @@ function DashboardContent() {
         radius_km: 5.0,
         max_hotels: 30,
       }),
+    enabled: hasQuery,
   });
 
   // 2. Fetch AI Explanation progressively once deterministic report_id is available
@@ -103,7 +119,7 @@ function DashboardContent() {
     error: explanationError,
   } = useQuery<ExplanationResponse, Error>({
     queryKey: ["explanation", reportId],
-    queryFn: () => fetchExplanation(reportId!),
+    queryFn: () => fetchExplanation(reportId!, report),
     enabled: !!reportId,
   });
 
@@ -120,9 +136,15 @@ function DashboardContent() {
         onSearch={handleSearch}
         isLoading={reportLoading}
         currentQuery={currentQuery}
+        onGoHome={handleGoHome}
       />
 
-      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full space-y-6">
+      <main className="flex-1 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full space-y-8">
+        {/* Elegant Home Page when no destination is searched yet */}
+        {!hasQuery && (
+          <HomePage onSearch={handleSearch} isLoading={reportLoading} />
+        )}
+
         {/* Disambiguation if multiple candidates were found */}
         {report?.disambiguation_candidates && (
           <DisambiguationModal
@@ -156,12 +178,12 @@ function DashboardContent() {
         {report && (
           <div className="space-y-6">
             {/* Top Toolbar: Destination Title & Export Buttons */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-950 p-4 rounded-2xl border border-zinc-800 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#0a0a0c]/95 backdrop-blur-2xl p-6 rounded-3xl border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.75)]">
               <div>
-                <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-widest block">
+                <span className="text-[11px] font-semibold text-[#30D158] uppercase tracking-widest block">
                   Ground Safety & Hotel Intelligence
                 </span>
-                <h2 className="text-xl font-extrabold text-white tracking-tight">
+                <h2 className="text-2xl font-bold text-white tracking-tight mt-0.5">
                   {report.location.display_name}
                 </h2>
               </div>
@@ -198,7 +220,16 @@ function DashboardContent() {
               </div>
             </div>
 
-            {/* Row 2: Multi-Hazard Live Telemetry & Historical Longitudinal Retrospectives */}
+            {/* Row 2: Dedicated Always-Visible Cyclone Watch & City River Flood Watch */}
+            {report.cyclone_telemetry && (
+              <CycloneWatchPanel cycloneTelemetry={report.cyclone_telemetry} />
+            )}
+
+            {report.river_flood_telemetry && (
+              <RiverFloodWatchPanel riverTelemetry={report.river_flood_telemetry} />
+            )}
+
+            {/* Row 3: Multi-Hazard Live Telemetry & Historical Longitudinal Retrospectives */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-6">
                 <RiskTelemetryVisualizer report={report} />
@@ -264,7 +295,7 @@ export default function Page() {
     <Suspense
       fallback={
         <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-xs">
-          Loading India Travel Safety Intelligence...
+          Loading World Travel Safety Intelligence...
         </div>
       }
     >

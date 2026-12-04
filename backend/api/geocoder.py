@@ -56,6 +56,7 @@ class NominatimGeocoder(GeocoderBase):
         self._cache: dict[str, tuple[float, list[GeocodeCandidate]]] = {}
         self._lock = asyncio.Lock()
         self._last_request_time: float = 0.0
+        self._nominatim_blocked_until: float = 0.0
 
     async def geocode(self, query: str, limit: int = 5) -> list[GeocodeCandidate]:
         clean_q = query.strip()
@@ -75,43 +76,45 @@ class NominatimGeocoder(GeocoderBase):
             if now - ts < 86400.0:  # 24h cache
                 return res[:limit]
 
-        # Respect 1 req/sec usage policy
-        async with self._lock:
-            elapsed = time.time() - self._last_request_time
-            if elapsed < 1.05:
-                await asyncio.sleep(1.05 - elapsed)
-            self._last_request_time = time.time()
+        # Respect 1 req/sec usage policy (skip if Nominatim recently returned 429/629 block)
+        if now >= self._nominatim_blocked_until:
+            async with self._lock:
+                elapsed = time.time() - self._last_request_time
+                if elapsed < 1.05:
+                    await asyncio.sleep(1.05 - elapsed)
+                self._last_request_time = time.time()
 
-            try:
-                headers = {
-                    "User-Agent": self.user_agent,
-                    "Accept-Language": "en, en-US;q=0.9",
-                }
-                params: dict[str, Any] = {
-                    "q": clean_q,
-                    "format": "jsonv2",
-                    "addressdetails": 1,
-                    "namedetails": 1,
-                    "accept-language": "en",
-                    "limit": limit,
-                }
-                if self.settings.nominatim_country_codes:
-                    params["countrycodes"] = self.settings.nominatim_country_codes
+                try:
+                    headers = {
+                        "User-Agent": self.user_agent,
+                        "Accept-Language": "en, en-US;q=0.9",
+                    }
+                    params: dict[str, Any] = {
+                        "q": clean_q,
+                        "format": "jsonv2",
+                        "addressdetails": 1,
+                        "namedetails": 1,
+                        "accept-language": "en",
+                        "limit": limit,
+                    }
+                    if self.settings.nominatim_country_codes:
+                        params["countrycodes"] = self.settings.nominatim_country_codes
 
-                async with httpx.AsyncClient(timeout=4.0) as client:
-                    resp = await client.get(f"{self.base_url}/search", params=params, headers=headers)
-                    if resp.status_code == 200:
-                        items = resp.json()
-                        candidates = self._parse_nominatim_results(items)
-                        if candidates:
-                            self._cache[cache_key] = (now, candidates)
-                            return candidates
-                    elif resp.status_code == 429:
-                        logger.warning("Nominatim returned HTTP 429 (Too Many Requests). Falling back immediately to Photon.")
-            except Exception as e:
-                logger.warning(f"Nominatim geocode request failed: {e}. Falling back to Photon.")
+                    async with httpx.AsyncClient(timeout=4.0) as client:
+                        resp = await client.get(f"{self.base_url}/search", params=params, headers=headers)
+                        if resp.status_code == 200:
+                            items = resp.json()
+                            candidates = self._parse_nominatim_results(items)
+                            if candidates:
+                                self._cache[cache_key] = (now, candidates)
+                                return candidates
+                        elif resp.status_code in (429, 629) or resp.status_code >= 400:
+                            self._nominatim_blocked_until = time.time() + 120.0
+                            logger.warning(f"Nominatim returned HTTP {resp.status_code}. Falling back to alternative geocoders for 120s.")
+                except Exception as e:
+                    logger.warning(f"Nominatim geocode request failed: {e}. Falling back to alternative geocoders.")
 
-        # Fallback to Photon OpenStreetMap geocoder
+        # Fallback 1: Photon OpenStreetMap geocoder
         try:
             photon = PhotonGeocoder(self.settings)
             p_res = await photon.geocode(clean_q, limit)
@@ -121,7 +124,27 @@ class NominatimGeocoder(GeocoderBase):
         except Exception as pe:
             logger.debug(f"Photon fallback error: {pe}")
 
-        # Fallback to fixtures if network fails
+        # Fallback 2: ArcGIS World Geocoder (reliable for Indian towns like Coochbehar, Alipurduar, Hampi)
+        try:
+            arcgis = ArcGISGeocoder(self.settings)
+            a_res = await arcgis.geocode(clean_q, limit)
+            if a_res:
+                self._cache[cache_key] = (now, a_res)
+                return a_res
+        except Exception as ae:
+            logger.debug(f"ArcGIS fallback error: {ae}")
+
+        # Fallback 3: Open-Meteo Geocoding API
+        try:
+            om = OpenMeteoGeocoder(self.settings)
+            om_res = await om.geocode(clean_q, limit)
+            if om_res:
+                self._cache[cache_key] = (now, om_res)
+                return om_res
+        except Exception as ome:
+            logger.debug(f"Open-Meteo fallback error: {ome}")
+
+        # Fallback 4: Local fixtures if all networks fail
         fallback = self._load_fixture_candidates(clean_q)
         return fallback[:limit]
 
@@ -310,6 +333,128 @@ class MapboxGeocoder(GeocoderBase):
             return await photon.geocode(query, limit)
         photon = PhotonGeocoder(self.settings)
         return await photon.geocode(query, limit)
+
+
+class ArcGISGeocoder(GeocoderBase):
+    """ArcGIS World Geocoder — free, zero-key, high-coverage geocoding including Tier-2/3 Indian towns."""
+
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or load_settings()
+        self.base_url = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
+
+    async def geocode(self, query: str, limit: int = 5) -> list[GeocodeCandidate]:
+        clean_q = query.strip()
+        if not clean_q:
+            return []
+        params: dict[str, Any] = {
+            "SingleLine": clean_q,
+            "f": "json",
+            "outFields": "Match_addr,City,Region,Subregion,Country,CountryCode,Addr_type",
+            "maxLocations": limit,
+        }
+        if self.settings.nominatim_country_codes and self.settings.nominatim_country_codes.lower() == "in":
+            params["countryCode"] = "IND"
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(4.5)) as client:
+            resp = await client.get(self.base_url, params=params)
+            if resp.status_code != 200:
+                return []
+            candidates_raw = resp.json().get("candidates", [])
+
+        results: list[GeocodeCandidate] = []
+        for item in candidates_raw:
+            try:
+                loc = item.get("location", {})
+                lat = float(loc["y"])
+                lon = float(loc["x"])
+                attrs = item.get("attributes", {})
+                ext = item.get("extent", {})
+                if ext and all(k in ext for k in ("xmin", "ymin", "xmax", "ymax")):
+                    bbox = (float(ext["xmin"]), float(ext["ymin"]), float(ext["xmax"]), float(ext["ymax"]))
+                else:
+                    bbox = (lon - 0.05, lat - 0.05, lon + 0.05, lat + 0.05)
+
+                cc = str(attrs.get("CountryCode") or attrs.get("Country") or "").upper()
+                in_india = (cc in ("IND", "IN")) or is_coordinate_in_india(lat, lon)
+                country_name = "India" if cc in ("IND", "IN") else (attrs.get("Country") or ("India" if in_india else "International"))
+                state = attrs.get("Region") or None
+                district = attrs.get("Subregion") or attrs.get("City") or state
+                addr = item.get("address") or attrs.get("Match_addr") or clean_q
+                display_name = f"{addr}, {country_name}" if country_name and country_name.lower() not in addr.lower() else addr
+
+                h3_res = snap_to_h3({"type": "Point", "coordinates": [lon, lat]}, resolution=7)
+                h3_cell = h3_res[0] if h3_res else None
+
+                results.append(
+                    GeocodeCandidate(
+                        display_name=display_name,
+                        lat=lat,
+                        lon=lon,
+                        bbox=bbox,
+                        type=str(attrs.get("Addr_type") or "place").lower(),
+                        state=state,
+                        district=district,
+                        country=country_name,
+                        is_in_india=in_india,
+                        h3_cell=h3_cell,
+                    )
+                )
+            except Exception as exc:
+                logger.debug(f"Failed parsing ArcGIS candidate: {exc}")
+        return results[:limit]
+
+
+class OpenMeteoGeocoder(GeocoderBase):
+    """Open-Meteo Geocoding API — free global place search fallback."""
+
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or load_settings()
+        self.base_url = "https://geocoding-api.open-meteo.com/v1/search"
+
+    async def geocode(self, query: str, limit: int = 5) -> list[GeocodeCandidate]:
+        clean_q = query.strip()
+        if not clean_q:
+            return []
+        params = {"name": clean_q, "count": limit, "language": "en", "format": "json"}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(4.0)) as client:
+            resp = await client.get(self.base_url, params=params)
+            if resp.status_code != 200:
+                return []
+            items = resp.json().get("results", [])
+
+        results: list[GeocodeCandidate] = []
+        for it in items:
+            try:
+                lat = float(it["latitude"])
+                lon = float(it["longitude"])
+                name = str(it.get("name") or clean_q)
+                state = it.get("admin1")
+                district = it.get("admin2") or name
+                country = str(it.get("country") or "India")
+                cc = str(it.get("country_code") or "").upper()
+                in_india = (cc == "IN") or is_coordinate_in_india(lat, lon)
+                parts = [p for p in (name, district if district != name else None, state, country) if p]
+                display_name = ", ".join(parts)
+                bbox = (lon - 0.05, lat - 0.05, lon + 0.05, lat + 0.05)
+                h3_res = snap_to_h3({"type": "Point", "coordinates": [lon, lat]}, resolution=7)
+                h3_cell = h3_res[0] if h3_res else None
+                results.append(
+                    GeocodeCandidate(
+                        display_name=display_name,
+                        lat=lat,
+                        lon=lon,
+                        bbox=bbox,
+                        type="city",
+                        state=state,
+                        district=district,
+                        country=country,
+                        is_in_india=in_india,
+                        h3_cell=h3_cell,
+                    )
+                )
+            except Exception as exc:
+                logger.debug(f"Failed parsing Open-Meteo geocode item: {exc}")
+        return results[:limit]
 
 
 def get_geocoder(settings: Settings | None = None) -> GeocoderBase:

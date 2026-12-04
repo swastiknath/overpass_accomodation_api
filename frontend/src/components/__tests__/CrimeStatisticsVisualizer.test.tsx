@@ -98,15 +98,14 @@ describe("CrimeStatisticsVisualizer component", () => {
     expect(screen.getByText(/UNODC South Asia Crime Telemetry & Sindh Police Records/i)).toBeInTheDocument();
   });
 
-  it("handles missing crime_statistics gracefully using location fallback", () => {
+  it("handles missing crime_statistics gracefully without fabricating fallback data", () => {
     const reportWithoutCrime: SearchReport = {
       ...mockReport,
       crime_statistics: undefined,
     };
     render(<CrimeStatisticsVisualizer report={reportWithoutCrime} />);
 
-    expect(screen.getByText(/5-Year Crime Statistics & Public Safety Audit/i)).toBeInTheDocument();
-    expect(screen.getByText("2021 – 2026")).toBeInTheDocument();
+    expect(screen.getByText(/Crime & Public Safety Telemetry Unavailable/i)).toBeInTheDocument();
   });
 
   it("switches to Live Real-Time Crime Feed tab and displays incident dispatches", () => {

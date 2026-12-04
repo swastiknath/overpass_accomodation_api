@@ -27,7 +27,7 @@ logger = logging.getLogger("api.main")
 settings = load_settings()
 
 app = FastAPI(
-    title="India Travel Safety Intelligence API",
+    title="World Travel Safety Intelligence API",
     description="Deterministic fusion hazard scoring, OSM accommodation ranking, and verified AI explanation layer.",
     version="2.0.0",
 )
@@ -99,6 +99,7 @@ def get_explainer() -> LLMExplainer:
 class ExplanationRequest(BaseModel):
     report_id: str = Field(..., description="Stable ID of the pre-computed deterministic report")
     models: Optional[dict[str, str]] = Field(default=None, description="Optional override model IDs")
+    report: Optional[dict[str, Any]] = Field(default=None, description="Optional report payload fallback for stateless serverless runs")
 
 
 # ── Endpoints ───────────────────────────────────────────────────────────────
@@ -319,13 +320,16 @@ async def generate_explanation(body: ExplanationRequest = Body(...)):
     Never alters or computes scores. Returns fallback template if models fail or fabricate numbers.
     """
     report_id = body.report_id
-    if report_id not in REPORT_CACHE:
+    if report_id in REPORT_CACHE:
+        _, cached_report = REPORT_CACHE[report_id]
+    elif body.report is not None:
+        cached_report = body.report
+    else:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Report ID '{report_id}' not found or expired. Please run /v1/search-report first.",
         )
 
-    _, cached_report = REPORT_CACHE[report_id]
     explainer = get_explainer()
     narrative_res: NarrativeResult = await explainer.generate_and_verify_narrative(
         report=cached_report,

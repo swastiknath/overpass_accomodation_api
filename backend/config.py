@@ -68,16 +68,21 @@ class Settings(BaseSettings):
 
     # ── OpenRouter LLM ────────────────────────────────────────────────────
     openrouter_api_key: str | None = Field(default=None)
+    openrouter_fallback_api_keys: list[str] = Field(default_factory=list)
     openrouter_base_url: str = Field(default="https://openrouter.ai/api/v1")
-    openrouter_model_narrator: str = Field(default="google/gemma-4-31b-it:free")
-    openrouter_model_verifier: str = Field(default="google/gemma-4-26b-a4b-it:free")
+    openrouter_model_narrator: str = Field(default="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
+    openrouter_model_verifier: str = Field(default="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
     openrouter_model_decider: str = Field(default="inception/mercury-decide:free")
     openrouter_fallback_models: list[str] = Field(
-        default_factory=lambda: ["google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free"]
+        default_factory=lambda: [
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "baidu/ernie-5.5-flash-preview:free",
+        ]
     )
     openrouter_referer: str = Field(default="https://indiatravelsafety.org")
-    openrouter_app_title: str = Field(default="India Travel Safety Intelligence")
-    openrouter_timeout_seconds: float = Field(default=10.0, gt=0)
+    openrouter_app_title: str = Field(default="World Travel Safety Intelligence")
+    openrouter_timeout_seconds: float = Field(default=20.0, gt=0)
     openrouter_max_retries: int = Field(default=2, ge=0)
     llm_daily_budget_usd: float = Field(default=10.0, gt=0)
     llm_daily_token_limit: int = Field(default=500000, gt=0)

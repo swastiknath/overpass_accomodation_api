@@ -34,57 +34,9 @@ export default function CrimeStatisticsVisualizer({ report }: CrimeStatisticsVis
 
   const locName = report.location?.display_name || "Regional District";
   const cleanLoc = locName.split(",")[0].trim();
-  const isPakistan = /pakistan|sindh|lahore|karachi|islamabad|rawalpindi|peshawar|quetta/i.test(locName);
-
-  // Derive verified crime statistics from report or robust localized fallback
-  const crime: CrimeStatistics = useMemo(() => {
-    if (report.crime_statistics) {
-      return report.crime_statistics;
-    }
-
-    // Grounded fallback if report was generated prior to crime stats enrichment
-    const baseTotal = isPakistan ? 38400 : 28500;
-    const baseRate = isPakistan ? 224.5 : 185.0;
-    const safetyIndex = isPakistan ? 54 : 78;
-
-    return {
-      source_agency: isPakistan
-        ? "UNODC South Asia Crime Telemetry & Provincial Police Records"
-        : "National Crime Records Bureau (NCRB) - Ministry of Home Affairs",
-      district_or_region: cleanLoc,
-      country: isPakistan ? "Pakistan" : (report.is_in_india ? "India" : "International"),
-      timeframe: "2021 – 2026",
-      headline: `5-Year Longitudinal Crime & Public Safety Audit for ${cleanLoc}`,
-      overall_safety_index: safetyIndex,
-      safety_band: safetyIndex >= 75 ? "High Safety" : safetyIndex >= 50 ? "Moderate Caution" : "Elevated Risk",
-      violent_crime_risk: safetyIndex >= 75 ? "Low" : "Moderate",
-      tourist_night_safety: safetyIndex >= 75 ? "High" : "Moderate",
-      women_safety_index: isPakistan ? 58 : 84,
-      five_year_trend_pct: isPakistan ? -9.4 : -13.8,
-      trend_direction: "declining",
-      yearly_series: [
-        { year: "2021", total_cognizable_crimes: Math.round(baseTotal * 1.15), violent_crimes: Math.round(baseTotal * 0.18), property_thefts: Math.round(baseTotal * 0.52), cyber_fraud: Math.round(baseTotal * 0.10), crime_rate_per_100k: Math.round(baseRate * 1.15), safety_clearance_rate: 72.4 },
-        { year: "2022", total_cognizable_crimes: Math.round(baseTotal * 1.08), violent_crimes: Math.round(baseTotal * 0.17), property_thefts: Math.round(baseTotal * 0.50), cyber_fraud: Math.round(baseTotal * 0.12), crime_rate_per_100k: Math.round(baseRate * 1.08), safety_clearance_rate: 75.1 },
-        { year: "2023", total_cognizable_crimes: Math.round(baseTotal * 1.02), violent_crimes: Math.round(baseTotal * 0.16), property_thefts: Math.round(baseTotal * 0.49), cyber_fraud: Math.round(baseTotal * 0.14), crime_rate_per_100k: Math.round(baseRate * 1.02), safety_clearance_rate: 78.6 },
-        { year: "2024", total_cognizable_crimes: Math.round(baseTotal * 0.95), violent_crimes: Math.round(baseTotal * 0.15), property_thefts: Math.round(baseTotal * 0.47), cyber_fraud: Math.round(baseTotal * 0.16), crime_rate_per_100k: Math.round(baseRate * 0.95), safety_clearance_rate: 82.0 },
-        { year: "2025", total_cognizable_crimes: Math.round(baseTotal * 0.90), violent_crimes: Math.round(baseTotal * 0.14), property_thefts: Math.round(baseTotal * 0.46), cyber_fraud: Math.round(baseTotal * 0.18), crime_rate_per_100k: Math.round(baseRate * 0.90), safety_clearance_rate: 85.3 },
-        { year: "2026", total_cognizable_crimes: Math.round(baseTotal * 0.86), violent_crimes: Math.round(baseTotal * 0.14), property_thefts: Math.round(baseTotal * 0.45), cyber_fraud: Math.round(baseTotal * 0.19), crime_rate_per_100k: Math.round(baseRate * 0.86), safety_clearance_rate: 87.8 },
-      ],
-      categories: [
-        { category: "Violent Crimes (Assault, Grievous Hurt, Armed Robbery)", count: Math.round(baseTotal * 0.16), rate_per_100k: Math.round(baseRate * 0.16), share_pct: 16.0, trend: "declining", severity: "moderate" },
-        { category: "Property Crimes (Burglary, Vehicle Theft, Pickpocketing)", count: Math.round(baseTotal * 0.49), rate_per_100k: Math.round(baseRate * 0.49), share_pct: 49.0, trend: "declining", severity: "low" },
-        { category: "Cyber & Financial Frauds (Phishing, Online Scams)", count: Math.round(baseTotal * 0.19), rate_per_100k: Math.round(baseRate * 0.19), share_pct: 19.0, trend: "increasing", severity: "moderate" },
-        { category: "Women Safety & Public Harassment Incidents", count: Math.round(baseTotal * 0.08), rate_per_100k: Math.round(baseRate * 0.08), share_pct: 8.0, trend: "declining", severity: "low" },
-        { category: "Public Order & Commercial Infractions", count: Math.round(baseTotal * 0.08), rate_per_100k: Math.round(baseRate * 0.08), share_pct: 8.0, trend: "stable", severity: "low" },
-      ],
-      legal_framework: isPakistan ? "Pakistan Penal Code (PPC) & Provincial Police Telemetry" : "Bharatiya Nyaya Sanhita (BNS) / IPC & SLL Special Enactments",
-      data_provenance: "Official Police & UNODC Public Telemetry Registry (Normalized per 100,000 population)",
-      realtime_incidents: [],
-    };
-  }, [report.crime_statistics, locName, cleanLoc, isPakistan, report.is_in_india]);
-
-  const series = crime.yearly_series;
-  const realtimeIncidents: RealtimeCrimeIncident[] = crime.realtime_incidents || [];
+  const crime = report.crime_statistics;
+  const series = crime?.yearly_series || [];
+  const realtimeIncidents: RealtimeCrimeIncident[] = crime?.realtime_incidents || [];
 
   // Max value calculation for SVG chart scaling
   const getMetricValue = (item: CrimeYearData) => {
@@ -166,18 +118,20 @@ export default function CrimeStatisticsVisualizer({ report }: CrimeStatisticsVis
     return `${smoothLinePath} L ${lastX},${bottomY} L ${firstX},${bottomY} Z`;
   }, [smoothLinePath, points]);
 
-  // Regional Benchmark trajectory (contextual baseline)
+  // Regional Benchmark trajectory (real backend-computed baseline when available on total metric)
   const benchmarkPoints = useMemo(() => {
-    return series.map((item, idx) => {
-      const x = paddingLeft + (idx / (series.length - 1)) * innerWidth;
-      // Regional baseline average (higher risk envelope or stable reference)
-      const bFactor = 1.08 - idx * 0.012;
-      const bVal = getMetricValue(item) * bFactor;
+    const rb = crime?.regional_baseline_series;
+    if (activeMetric !== "total" || !rb || rb.length !== series.length) {
+      return [];
+    }
+    return series.map((_, idx) => {
+      const x = paddingLeft + (idx / Math.max(1, series.length - 1)) * innerWidth;
+      const bVal = rb[idx];
       const bNormY = Math.max(0, Math.min(1, (bVal - minVal) / valRange));
       const y = chartHeight - paddingBottom - bNormY * innerHeight;
       return { x, y, bVal: Math.round(bVal) };
     });
-  }, [series, innerWidth, innerHeight, minVal, valRange, activeMetric]);
+  }, [series, crime?.regional_baseline_series, innerWidth, innerHeight, minVal, valRange, activeMetric]);
 
   const benchmarkLinePath = useMemo(() => {
     if (benchmarkPoints.length < 2) return "";
@@ -213,10 +167,27 @@ export default function CrimeStatisticsVisualizer({ report }: CrimeStatisticsVis
     clearance: { label: "Investigation Clearance Rate", color: "#34d399", stroke: "stroke-emerald-400", fill: "fill-emerald-400", unit: "% solved" },
   }[activeMetric];
 
+  if (!crime || series.length === 0) {
+    return (
+      <section
+        aria-label="Crime Statistics Visualisation"
+        className="bg-black/50 backdrop-blur-2xl border border-white/[0.08] rounded-2xl p-6 text-center space-y-2"
+      >
+        <Gavel className="h-6 w-6 text-zinc-500 mx-auto" />
+        <h3 className="text-sm font-bold text-white uppercase">
+          Crime & Public Safety Telemetry Unavailable
+        </h3>
+        <p className="text-xs text-zinc-400">
+          Live crime statistics for {cleanLoc} could not be retrieved for this query.
+        </p>
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label="Crime Statistics Visualisation"
-      className="bg-black/50 backdrop-blur-2xl border border-white/[0.08] shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset,0_12px_36px_0_rgba(0,0,0,0.5)] rounded-2xl p-5 sm:p-6 space-y-6"
+      className="bg-[#0a0a0c]/95 backdrop-blur-2xl border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.75)] rounded-3xl p-6 sm:p-7 space-y-6"
     >
       {/* Header with Title and Mode Switcher */}
       <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-4">

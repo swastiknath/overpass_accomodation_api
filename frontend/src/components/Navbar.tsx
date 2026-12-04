@@ -9,9 +9,10 @@ interface NavbarProps {
   onSearch: (query: string) => void;
   isLoading: boolean;
   currentQuery: string;
+  onGoHome?: () => void;
 }
 
-export default function Navbar({ onSearch, isLoading, currentQuery }: NavbarProps) {
+export default function Navbar({ onSearch, isLoading, currentQuery, onGoHome }: NavbarProps) {
   const [inputValue, setInputValue] = useState(currentQuery);
   const [suggestions, setSuggestions] = useState<GeocodeCandidate[]>([]);
   const [isOpen, setIsOpen] = useState(false);
@@ -116,10 +117,14 @@ export default function Navbar({ onSearch, isLoading, currentQuery }: NavbarProp
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col md:flex-row items-center justify-between gap-3">
         {/* Brand */}
         <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-start">
-          <div className="flex flex-col">
+          <button
+            type="button"
+            onClick={() => onGoHome?.()}
+            className="flex flex-col text-left cursor-pointer group focus:outline-none"
+          >
             <div className="flex items-center gap-2.5">
-              <h1 className="text-base sm:text-[17px] font-semibold tracking-tight text-white/95">
-                India Travel Safety
+              <h1 className="text-base sm:text-[17px] font-semibold tracking-tight text-white/95 group-hover:text-emerald-300 transition">
+                World Travel Safety
               </h1>
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium tracking-wider uppercase bg-white/[0.06] text-zinc-300 border border-white/[0.10] backdrop-blur-md">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
@@ -129,7 +134,7 @@ export default function Navbar({ onSearch, isLoading, currentQuery }: NavbarProp
             <p className="text-[11px] text-zinc-400/90 font-normal tracking-normal hidden sm:block mt-0.5">
               Deterministic Multi-Hazard Scoring & Hotel Ranking
             </p>
-          </div>
+          </button>
         </div>
 
         {/* Search Bar with Autocomplete Dropdown */}

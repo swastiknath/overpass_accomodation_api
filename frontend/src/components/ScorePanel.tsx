@@ -74,7 +74,7 @@ export default function ScorePanel({ report }: ScorePanelProps) {
   return (
     <section
       aria-label="Safety Score Overview"
-      className="bg-black rounded-2xl p-5 border border-zinc-800 shadow-2xl"
+      className="bg-[#0a0a0c]/95 backdrop-blur-2xl rounded-3xl p-6 sm:p-7 border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
     >
       <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
         {/* Main Score Section */}

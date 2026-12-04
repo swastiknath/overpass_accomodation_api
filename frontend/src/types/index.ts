@@ -514,6 +514,7 @@ export interface CrimeStatistics {
   five_year_trend_pct: number;
   trend_direction: "declining" | "stable" | "increasing";
   yearly_series: CrimeYearData[];
+  regional_baseline_series?: number[];
   categories: CrimeCategoryDetail[];
   legal_framework: string;
   data_provenance: string;
